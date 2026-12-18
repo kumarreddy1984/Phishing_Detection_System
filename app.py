@@ -13,11 +13,13 @@ import json
 import joblib
 import pandas as pd
 import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
 import streamlit as st
 
 # Configure Streamlit page
 st.set_page_config(
-    page_title="Phishing Detection System | Hybrid ML",
+    page_title="Phishing Detection System | Hybrid ML on URL Features",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -51,6 +53,130 @@ def load_metrics():
         with open(summary_path, "r") as f:
             return json.load(f)
     return None
+
+
+def build_confusion_matrix_figure(model_title: str, m_dict: dict, large: bool = False):
+    """Build a crisp, high-contrast confusion matrix heatmap with counts, percentages, and quadrant tags."""
+    tn, fp, fn, tp = int(m_dict["TN"]), int(m_dict["FP"]), int(m_dict["FN"]), int(m_dict["TP"])
+    cm = np.array([[tn, fp], [fn, tp]])
+
+    legit_total = max(tn + fp, 1)
+    phish_total = max(fn + tp, 1)
+    labels = np.array([
+        [f"{tn}\n({tn / legit_total * 100:.1f}%)\nTrue Neg", f"{fp}\n({fp / legit_total * 100:.1f}%)\nFalse Pos"],
+        [f"{fn}\n({fn / phish_total * 100:.1f}%)\nFalse Neg", f"{tp}\n({tp / phish_total * 100:.1f}%)\nTrue Pos"]
+    ])
+
+    figsize = (6.6, 5.4) if large else (5.2, 4.4)
+    fig, ax = plt.subplots(figsize=figsize, dpi=220)
+    fig.patch.set_facecolor("#FFFFFF")
+    ax.set_facecolor("#FFFFFF")
+
+    vmax = max(legit_total, phish_total)
+    sns.heatmap(
+        cm,
+        annot=labels,
+        fmt="",
+        cmap="Blues",
+        cbar=False,
+        vmin=0,
+        vmax=vmax,
+        linewidths=2.0,
+        linecolor="#CBD5E1",
+        annot_kws={"size": 14 if large else 12, "weight": "bold"},
+        xticklabels=["Legitimate", "Phishing"],
+        yticklabels=["Legitimate", "Phishing"],
+        ax=ax,
+    )
+
+    ax.set_title(
+        f"{model_title}\nAcc: {m_dict['Accuracy'] * 100:.2f}%  |  F1: {m_dict['F1-Score'] * 100:.2f}%",
+        fontsize=13 if large else 11.5,
+        fontweight="bold",
+        color="#0F172A",
+        pad=12,
+    )
+    ax.set_xlabel("Predicted Label", fontsize=11.5 if large else 10.5, fontweight="bold", color="#1E293B", labelpad=8)
+    ax.set_ylabel("True Label", fontsize=11.5 if large else 10.5, fontweight="bold", color="#1E293B", labelpad=8)
+    ax.tick_params(axis="both", labelsize=11 if large else 10, colors="#0F172A")
+    fig.tight_layout()
+    return fig
+
+
+def build_metric_comparison_figure(metrics_dict: dict):
+    """Build a grouped bar chart comparing evaluation metrics across all 3 models with value labels."""
+    metric_keys = ["Accuracy", "Precision", "Recall", "Specificity", "F1-Score", "ROC-AUC"]
+    model_specs = [
+        ("Logistic Regression", metrics_dict["logistic_regression"], "#3B82F6"),
+        ("Random Forest", metrics_dict["random_forest"], "#10B981"),
+        ("Hybrid Voting (Soft)", metrics_dict["hybrid_voting"], "#EF4444"),
+    ]
+
+    x = np.arange(len(metric_keys))
+    width = 0.26
+
+    fig, ax = plt.subplots(figsize=(8.6, 5.4), dpi=220)
+    fig.patch.set_facecolor("#FFFFFF")
+    ax.set_facecolor("#FFFFFF")
+
+    for idx, (label, m_vals, color) in enumerate(model_specs):
+        scores = [m_vals[k] for k in metric_keys]
+        bars = ax.bar(x + (idx - 1) * width, scores, width, label=label, color=color, edgecolor="#1E293B", linewidth=0.6)
+        for bar in bars:
+            h = bar.get_height()
+            ax.annotate(
+                f"{h * 100:.1f}%",
+                xy=(bar.get_x() + bar.get_width() / 2, h),
+                xytext=(0, 3),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=7.2,
+                fontweight="bold",
+                color="#0F172A",
+                rotation=45,
+            )
+
+    ax.set_title("Model Performance Metric Comparison", fontsize=13, fontweight="bold", color="#0F172A", pad=12)
+    ax.set_xticks(x)
+    ax.set_xticklabels(metric_keys, fontsize=10.5, fontweight="bold", color="#0F172A")
+    ax.set_ylabel("Score (0.0 – 1.0)", fontsize=11, fontweight="bold", color="#1E293B")
+    ax.set_ylim(0.70, 1.08)
+    ax.grid(axis="y", linestyle="--", alpha=0.45, color="#94A3B8")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.10), ncol=3, frameon=True, fontsize=9.5)
+    fig.tight_layout()
+    return fig
+
+
+def build_feature_importance_figure(feat_imp_dict: dict):
+    """Build a full-width horizontal Gini importance chart with exact percentage labels."""
+    s = pd.Series(feat_imp_dict).sort_values(ascending=True)
+    fig, ax = plt.subplots(figsize=(11.5, 5.4), dpi=220)
+    fig.patch.set_facecolor("#FFFFFF")
+    ax.set_facecolor("#FFFFFF")
+
+    bars = ax.barh(s.index, s.values * 100.0, color="#0284C7", edgecolor="#0F172A", linewidth=0.8)
+    for bar in bars:
+        w = bar.get_width()
+        ax.text(
+            w + 0.35,
+            bar.get_y() + bar.get_height() / 2,
+            f"{w:.2f}%",
+            va="center",
+            ha="left",
+            fontsize=9.5,
+            fontweight="bold",
+            color="#0F172A",
+        )
+
+    ax.set_title("Random Forest Lexical Feature Importance (Gini Impurity Weight %)", fontsize=13.5, fontweight="bold", color="#0F172A", pad=12)
+    ax.set_xlabel("Relative Importance (%)", fontsize=11, fontweight="bold", color="#1E293B")
+    ax.set_ylabel("Extracted Lexical Feature", fontsize=11, fontweight="bold", color="#1E293B")
+    ax.set_xlim(0, max(s.values * 100.0) * 1.15)
+    ax.tick_params(axis="both", labelsize=10, colors="#0F172A")
+    ax.grid(axis="x", linestyle="--", alpha=0.45, color="#94A3B8")
+    fig.tight_layout()
+    return fig
 
 
 # Sidebar
@@ -92,7 +218,7 @@ with st.sidebar:
 
 
 # Main Header
-st.title("🛡️ Phishing Detection System Through Hybrid Machine Learning Based on URL")
+st.title("🛡️ Phishing Detection System Through Hybrid Machine Learning Based on URL Features")
 st.markdown("""
 *An intelligent, real-time URL inspection platform powered by a **Hybrid Voting Classifier (Random Forest + Logistic Regression)** trained on **15 lexical URL features**.*
 """)
@@ -100,8 +226,7 @@ st.markdown("""
 tabs = st.tabs([
     "🔍 Real-Time URL Inspector",
     "📂 Batch URL Scanner",
-    "📊 Model Performance & Metrics",
-    "🧠 System Architecture & Methodology"
+    "📊 Model Performance & Metrics"
 ])
 
 
@@ -181,7 +306,7 @@ with tabs[0]:
                 })
 
             feat_df = pd.DataFrame(feat_records)
-            st.dataframe(feat_df, use_container_width=True, hide_index=True)
+            st.dataframe(feat_df, width="stretch", hide_index=True)
 
         except Exception as e:
             st.error(f"Error analyzing URL: {e}")
@@ -223,7 +348,7 @@ http://verify-paypal-identity-secure.com/webscr?cmd=_login-run"""
                 })
 
             res_df = pd.DataFrame(summary_rows)
-            st.dataframe(res_df, use_container_width=True)
+            st.dataframe(res_df, width="stretch")
 
             phish_count = sum(1 for r in results if r["is_phishing"])
             legit_count = len(results) - phish_count
@@ -271,7 +396,7 @@ with tabs[2]:
             "Specificity": "{:.4f}",
             "F1-Score": "{:.4f}",
             "ROC-AUC": "{:.4f}"
-        }), use_container_width=True, hide_index=True)
+        }), width="stretch", hide_index=True)
 
         st.markdown("""
         > **Key Takeaway:** The **Hybrid Voting Classifier (Soft Voting)** combines the high discriminative power of Random Forest with the calibrated probabilities of Logistic Regression, achieving balanced high precision (>92%) and low false alarm rates.
@@ -280,80 +405,91 @@ with tabs[2]:
     st.divider()
     st.subheader("📈 Visual Performance Analytics")
 
-    p_col1, p_col2 = st.columns(2)
-    with p_col1:
-        st.markdown("#### 1. Confusion Matrices")
+    # 1. Confusion Matrices — Full-Width Clear Vision Section
+    st.markdown("#### 1. Confusion Matrices (Test Set: 2,000 URLs — 1,000 Legitimate & 1,000 Phishing)")
+    if metrics_data:
+        m = metrics_data["metrics"]
+        cm_view = st.radio(
+            "Confusion Matrix View Mode:",
+            [
+                "All 3 Models (Side-by-Side Clear View)",
+                "Hybrid Voting (Soft) — Zoom",
+                "Random Forest — Zoom",
+                "Logistic Regression — Zoom",
+            ],
+            horizontal=True,
+        )
+
+        if cm_view == "All 3 Models (Side-by-Side Clear View)":
+            cm_cols = st.columns(3)
+            model_list = [
+                ("Logistic Regression", "logistic_regression"),
+                ("Random Forest", "random_forest"),
+                ("Hybrid Voting (Soft)", "hybrid_voting"),
+            ]
+            for col, (m_label, m_key) in zip(cm_cols, model_list):
+                with col:
+                    fig_cm = build_confusion_matrix_figure(m_label, m[m_key], large=False)
+                    st.pyplot(fig_cm, width="stretch")
+                    plt.close(fig_cm)
+                    md = m[m_key]
+                    st.caption(
+                        f"Cleared: **{md['TN']}** Safe | False Alarms: **{md['FP']}** | "
+                        f"Blocked: **{md['TP']}** Phish | Missed: **{md['FN']}**"
+                    )
+        else:
+            key_map = {
+                "Hybrid Voting (Soft) — Zoom": ("Hybrid Voting (Soft)", "hybrid_voting"),
+                "Random Forest — Zoom": ("Random Forest", "random_forest"),
+                "Logistic Regression — Zoom": ("Logistic Regression", "logistic_regression"),
+            }
+            m_label, m_key = key_map[cm_view]
+            _, center_col, _ = st.columns([0.8, 2.2, 0.8])
+            with center_col:
+                fig_cm = build_confusion_matrix_figure(m_label, m[m_key], large=True)
+                st.pyplot(fig_cm, width="stretch")
+                plt.close(fig_cm)
+                md = m[m_key]
+                st.info(
+                    f"**{m_label} Summary:** Accuracy **{md['Accuracy']*100:.2f}%** | "
+                    f"Precision **{md['Precision']*100:.2f}%** | Specificity **{md['Specificity']*100:.2f}%** | "
+                    f"True Positives **{md['TP']}**, True Negatives **{md['TN']}**, False Positives **{md['FP']}**, False Negatives **{md['FN']}**"
+                )
+    else:
         cm_file = os.path.join(REPORTS_DIR, "confusion_matrices.png")
         if os.path.exists(cm_file):
-            st.image(cm_file, caption="Confusion Matrices across all 3 models", use_container_width=True)
+            st.image(cm_file, caption="Confusion Matrices across all 3 models", width="stretch")
 
-    with p_col2:
+    st.divider()
+
+    # 2. ROC Curves & Metric Bar Comparison (Spacious Side-by-Side)
+    p_col1, p_col2 = st.columns(2)
+    with p_col1:
         st.markdown("#### 2. Receiver Operating Characteristic (ROC)")
         roc_file = os.path.join(REPORTS_DIR, "roc_curves.png")
         if os.path.exists(roc_file):
-            st.image(roc_file, caption="ROC Curves comparing LR, RF, and Hybrid", use_container_width=True)
+            st.image(roc_file, caption="ROC Curves comparing LR, RF, and Hybrid Voting", width="stretch")
 
-    p_col3, p_col4 = st.columns(2)
-    with p_col3:
-        st.markdown("#### 3. Random Forest Feature Importance")
+    with p_col2:
+        st.markdown("#### 3. Model Metric Bar Comparison")
+        if metrics_data:
+            fig_mc = build_metric_comparison_figure(metrics_data["metrics"])
+            st.pyplot(fig_mc, width="stretch")
+            plt.close(fig_mc)
+        else:
+            mc_file = os.path.join(REPORTS_DIR, "model_comparison.png")
+            if os.path.exists(mc_file):
+                st.image(mc_file, caption="Accuracy, Precision, Recall, F1, and AUC Comparison", width="stretch")
+
+    st.divider()
+
+    # 3. Feature Importance (Full Width for Clear Label Visibility)
+    st.markdown("#### 4. Random Forest Feature Importance (Top 15 Lexical Attributes)")
+    if metrics_data and "feature_importance" in metrics_data:
+        fig_fi = build_feature_importance_figure(metrics_data["feature_importance"])
+        st.pyplot(fig_fi, width="stretch")
+        plt.close(fig_fi)
+    else:
         fi_file = os.path.join(REPORTS_DIR, "feature_importance.png")
         if os.path.exists(fi_file):
-            st.image(fi_file, caption="Gini Feature Importance ranking of the 15 features", use_container_width=True)
-
-    with p_col4:
-        st.markdown("#### 4. Model Metric Bar Comparison")
-        mc_file = os.path.join(REPORTS_DIR, "model_comparison.png")
-        if os.path.exists(mc_file):
-            st.image(mc_file, caption="Accuracy, Precision, Recall, F1, and AUC Comparison", use_container_width=True)
-
-
-# ----------------------------------------------------
-# TAB 4: Architecture & Methodology
-# ----------------------------------------------------
-with tabs[3]:
-    st.subheader("System Architecture & Mathematical Formulation")
-
-    st.markdown("""
-    ### 1. Proposed Methodology Workflow
-    The end-to-end detection architecture operates through six sequential phases:
-    1. **Data Acquisition:** 10,000 balanced URLs collected from PhishTank (phishing) and Tranco (legitimate).
-    2. **Lexical Feature Extraction:** Fast string parsing converts any URL into a 15-dimensional numeric vector.
-    3. **Stratified Partitioning & Leakage Prevention:** 80/20 train/test split. `StandardScaler` is fitted strictly on `X_train`.
-    4. **Base Estimator Optimization:**
-       - **Random Forest:** Non-linear decision tree bagging with subspace randomization.
-       - **Logistic Regression:** Linear model with convex log-loss and $L_2$ regularization.
-    5. **Hybrid Voting Integration:** Combines models via Soft Voting (weighted posterior averaging).
-    6. **Inference & Explainability:** Generates classification verdict, calibrated confidence score, and triggered security risk flags.
-    """)
-
-    st.markdown("""
-    ### 2. Mathematical Formulations
-
-    #### A. Random Forest Classifier
-    For a given decision tree node, splitting decisions use **Gini Impurity** or **Entropy**:
-    $$E(S) = -\\sum_{i=1}^{c} p_i \\log_2 p_i$$
-    $$G(S) = 1 - \\sum_{i=1}^{c} p_i^2$$
-    The ensemble prediction averages $B$ bootstrap trees:
-    $$F(x) = \\frac{1}{B} \\sum_{b=1}^{B} f_b(x)$$
-
-    #### B. Logistic Regression Classifier
-    Maps linear combinations of scaled features to probabilities using the standard logistic sigmoid:
-    $$P(y=1|x) = \\sigma(w^T x + b) = \\frac{1}{1 + e^{-(w^T x + b)}}$$
-    Optimized by minimizing the regularized negative log-likelihood (log-loss):
-    $$J(w) = -\\frac{1}{m} \\sum_{i=1}^{m} \\left[ y^{(i)} \\ln(\\hat{y}^{(i)}) + (1 - y^{(i)}) \\ln(1 - \\hat{y}^{(i)}) \\right] + \\frac{\\lambda}{2m} \\|w\\|_2^2$$
-
-    #### C. Hybrid Soft Voting Ensemble
-    Computes the weighted posterior probability across both base models:
-    $$P_{hybrid}(y=1|x) = w_{RF} \\cdot P_{RF}(y=1|x) + w_{LR} \\cdot P_{LR}(y=1|x)$$
-    $$\\hat{y} = \\begin{cases} 1 & \\text{if } P_{hybrid}(y=1|x) \\ge 0.50 \\\\ 0 & \\text{otherwise} \\end{cases}$$
-
-    ---
-
-    ### 3. Project Information & Credits
-    - **Academic Institution:** Kakatiya Institute of Technology & Science (KITSW), Warangal
-    - **Department:** Computer Science & Engineering (Networks)
-    - **Supervisor:** S. Ravi
-    - **Coordinator:** Dr. A. Godavari
-    - **Team Members:** Pasula Udaya, Sadiya Masarrath, Pulugu Kumar Reddy, Sampangi Nithin, Penchala Hansika
-    - **Primary Benchmark Reference:** Karim, A. et al., *"Phishing Detection System Through Hybrid Machine Learning Based on URL"*, IEEE Access, vol. 11, pp. 36805–36822, 2023.
-    """)
+            st.image(fi_file, caption="Gini Feature Importance ranking of the 15 features", width="stretch")
